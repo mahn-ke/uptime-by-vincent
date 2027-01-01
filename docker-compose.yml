@@ -5,10 +5,65 @@ services:
     image: louislam/uptime-kuma:2@sha256:fd09f16a2ba7e7f46e41938c3bdd3c9be29838b5123f9c5699658316d6a96e8a
     volumes:
       - data:/app/data
-      - /var/run/docker.sock:/var/run/docker.sock
     ports:
       - 3001:3001
+    networks:
+      - default
+      - docker-proxy
+    depends_on:
+      docker-socket-proxy:
+        condition: service_healthy
     restart: unless-stopped
+
+  # Lets Uptime Kuma read the state of the containers listed below and nothing else. The socket itself
+  # would give it full control over Docker, even when mounted with :ro.
+  # In Uptime Kuma: Settings > Docker Hosts > tcp://docker-socket-proxy:2375
+  docker-socket-proxy:
+    image: wollomatic/socket-proxy:1.14.0@sha256:fead157c4de4092461267092be49c993c2e6dd296a54c89ed04b8c870016b045
+    # Group root: the socket belongs to root:root on hetzner2
+    user: "65534:0"
+    mem_limit: 64m
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges
+    command:
+      - -listenip=0.0.0.0
+      - -allowfrom=uptime-kuma
+      - -allowhealthcheck
+      # Restart when Docker replaces the socket
+      - -watchdoginterval=60
+      - -stoponwatchdog
+      # One line per container with a "Docker Container" monitor; add new ones here.
+      # /containers/json stays blocked because it shows the command lines of all containers, which can
+      # hold secrets. The "Test" button of the Docker host needs it and therefore fails; monitors work.
+      - -allowGET=/containers/gamereleases-app-1/json
+      - -allowGET=/containers/gdqreminder-app-1/json
+      - -allowGET=/containers/irc-znc-1/json
+      - -allowGET=/containers/keycloak_app/json
+      - -allowGET=/containers/keycloak_postgres/json
+      - -allowGET=/containers/paperless-webserver-1/json
+      - -allowGET=/containers/synapse/json
+      - -allowGET=/containers/ttrss-app-1/json
+      - -allowGET=/containers/ttrss-db-1/json
+      - -allowGET=/containers/ttrss-updater-1/json
+      - -allowGET=/containers/ttrss-web-nginx-1/json
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - docker-proxy
+    healthcheck:
+      test: ["CMD", "./healthcheck"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+    restart: unless-stopped
+
+networks:
+  # No internet access and no published port: only Uptime Kuma reaches the proxy
+  docker-proxy:
+    internal: true
 
 volumes:
   data:
